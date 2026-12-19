@@ -2,7 +2,7 @@
 
 <h1 align="center">Wring</h1>
 
-<p align="center">Shrink the videos on your Android phone and put them back.</p>
+<p align="center">Shrink the videos on your Android phone and put them back.<br><a href="https://github.com/madhavbiju/wring">github.com/madhavbiju/wring</a></p>
 
 Wring is a desktop app for macOS, Windows and Linux. It pulls videos off an Android phone over USB, re-encodes them to HEVC on your GPU, and (if you want) swaps the originals on the phone for the smaller copies. Recording date, GPS location, orientation and device tags are kept, so the gallery still shows them in the right place.
 
@@ -29,7 +29,7 @@ Leave **Replace videos on phone** off the first time and check the results with 
 Needs Rust, plus `ffmpeg`, `ffprobe` and `adb` on your `PATH` for development:
 
 ```bash
-brew install ffmpeg android-platform-tools   # macOS
+brew install ffmpeg && brew install --cask android-platform-tools   # macOS
 cargo run
 cargo test
 ```

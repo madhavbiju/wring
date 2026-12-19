@@ -2,6 +2,7 @@
 name = "wring"
 version = "0.1.0"
 authors = ["Madhav Biju"]
+repository = "https://github.com/madhavbiju/wring"
 description = "Shrink the videos on your Android phone and put them back."
 edition = "2024"
 

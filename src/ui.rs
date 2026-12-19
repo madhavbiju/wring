@@ -17,8 +17,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Set once the repo is public; the About dialog shows a placeholder until then.
-const REPO_URL: Option<&str> = None;
+const REPO_URL: Option<&str> = Some(env!("CARGO_PKG_REPOSITORY"));
 
 pub fn fmt_size(b: u64) -> String {
     let b = b as f64;
@@ -304,7 +303,7 @@ impl MainView {
         let mut rows: Vec<(&'static str, String)> = vec![
             ("Version", env!("CARGO_PKG_VERSION").to_string()),
             ("Author", env!("CARGO_PKG_AUTHORS").replace(':', ", ")),
-            ("Source code", REPO_URL.unwrap_or("GitHub link coming soon").to_string()),
+            ("Source code", REPO_URL.map_or("GitHub link coming soon".into(), |u| u.trim_start_matches("https://").to_string())),
         ];
         for (tool, v) in &self.versions {
             rows.push((tool, v.clone().unwrap_or_else(|| "not found".into())));
