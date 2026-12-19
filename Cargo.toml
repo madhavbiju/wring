@@ -1,0 +1,28 @@
+[package]
+name = "wring"
+version = "0.1.0"
+authors = ["Madhav Biju"]
+description = "Shrink the videos on your Android phone and put them back."
+edition = "2024"
+
+[dependencies]
+adb_client = "4"
+anyhow = "1.0.105"
+dirs = "7.0.0"
+gpui-kit = "1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+smol = "2.0.2"
+
+# `cargo install cargo-packager` then `cargo packager --release` (run scripts/fetch-binaries first).
+[package.metadata.packager]
+product-name = "Wring"
+identifier = "app.wring"
+before-packaging-command = "cargo build --release"
+resources = ["resources/*"]
+icons = ["assets/icon.icns", "assets/icon.ico", "assets/icon.png"]
+formats = ["dmg", "nsis", "appimage"]
+
+[profile.release]
+lto = "thin"
+strip = true
