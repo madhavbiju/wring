@@ -4,13 +4,14 @@ use crate::pipeline::{self, Encoded, Msg, Run, Stage};
 use crate::store::{self, Journal, MaxRes, PRESET_FOLDERS, Quality, Settings};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariant, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::theme::{Theme, ThemeMode};
-use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::path::PathBuf;
@@ -18,6 +19,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const REPO_URL: Option<&str> = Some(env!("CARGO_PKG_REPOSITORY"));
+
+/// One option of a segmented control: solid accent when chosen, outlined otherwise.
+fn segment(label: &'static str, on: bool) -> Button {
+    // aria_selected, not selected(): a selected primary button paints the darker "pressed" shade.
+    let b = Button::new(label).label(label).aria_selected(on);
+    if on { b.primary() } else { b.outline() }
+}
 
 pub fn fmt_size(b: u64) -> String {
     let b = b as f64;
@@ -55,6 +63,8 @@ pub struct MainView {
     /// From "Find video folders": (folder, videos, bytes).
     discovered: Vec<(String, usize, u64)>,
     finding: bool,
+    /// Folder choice changed since the last scan, so the list was cleared.
+    stale: bool,
     pending_run: Option<Run>,
     logo: Arc<Image>,
     /// (tool, version) for the About dialog; filled in the background at startup.
@@ -64,6 +74,7 @@ pub struct MainView {
     cancel: Arc<AtomicBool>,
     custom: Entity<InputState>,
     _appearance: Subscription,
+    _custom_changed: Subscription,
 }
 
 impl MainView {
@@ -71,6 +82,11 @@ impl MainView {
         let settings: Settings = store::load(&store::settings_path());
         let custom = cx.new(|cx| {
             InputState::new(window, cx).placeholder("/sdcard/Other/folder").default_value(settings.custom_folder.clone())
+        });
+        let custom_changed = cx.subscribe(&custom, |this: &mut Self, input, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) && input.read(cx).value().trim() != this.settings.custom_folder {
+                this.folders_changed(cx);
+            }
         });
         cx.spawn(async move |this, cx| {
             let (enc, versions) = cx
@@ -99,6 +115,7 @@ impl MainView {
             busy: false,
             discovered: vec![],
             finding: false,
+            stale: false,
             pending_run: None,
             versions: vec![],
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/logo.png").to_vec())),
@@ -107,6 +124,7 @@ impl MainView {
             cancel: Arc::default(),
             custom,
             _appearance: cx.observe_window_appearance(window, |this, window, cx| this.apply_theme(window, cx)),
+            _custom_changed: custom_changed,
         };
         view.apply_theme(window, cx);
         view.connect(cx);
@@ -118,6 +136,34 @@ impl MainView {
         match self.settings.dark {
             None => Theme::sync_system_appearance(Some(window), cx),
             Some(d) => Theme::change(if d { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx),
+        }
+        // The icon's coral orange (also ACCENT in scripts/build-icon.py), in both modes. Theme::update also syncs the
+        // token copy that checkboxes, switches and buttons actually paint with.
+        Theme::update(cx, |t| {
+            let (orange, hover, active): (Hsla, Hsla, Hsla) = (rgb(0xF26B3A).into(), rgb(0xF5845A).into(), rgb(0xD9552A).into());
+            let white: Hsla = rgb(0xFFFFFF).into();
+            let c = &mut **t; // ThemeColor, so fields borrow separately
+            for f in [&mut c.primary, &mut c.button_primary, &mut c.ring, &mut c.progress_bar, &mut c.caret, &mut c.slider_bar, &mut c.slider_thumb, &mut c.list_active_border] {
+                *f = orange;
+            }
+            c.primary_hover = hover;
+            c.button_primary_hover = hover;
+            c.primary_active = active;
+            c.button_primary_active = active;
+            c.primary_foreground = white;
+            c.button_primary_foreground = white;
+            c.selection = orange.opacity(0.3);
+            c.list_active = orange.opacity(0.12);
+        });
+        window.refresh();
+    }
+
+    /// The listed videos no longer match the chosen folders; make the user rescan.
+    fn folders_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.rows.is_empty() {
+            self.rows.clear();
+            self.stale = true;
+            cx.notify();
         }
     }
 
@@ -185,6 +231,7 @@ impl MainView {
                 this.busy = false;
                 match r {
                     Ok(mut files) => {
+                        this.stale = false;
                         files.sort_by(|a, b| b.mtime.cmp(&a.mtime));
                         let j = this.journal.lock().unwrap();
                         let work = this.settings.work_dir.clone();
@@ -334,11 +381,13 @@ impl MainView {
                     .pb_2()
                     .child(img(logo.clone()).w(px(92.)).h(px(45.)))
                     .child(div().text_xl().font_weight(FontWeight::BOLD).child("Wring"))
-                    .child(div().text_sm().text_color(t.muted_foreground).child(env!("CARGO_PKG_DESCRIPTION")))
+                    .child(div().w_full().text_center().text_sm().text_color(t.muted_foreground).child(env!("CARGO_PKG_DESCRIPTION")))
                     .child(v_flex().w_full().mt_3().children(table))
                     .child(
                         div()
                             .mt_2()
+                            .w_full()
+                            .text_center()
                             .text_xs()
                             .text_color(t.muted_foreground)
                             .child("Video processing by FFmpeg (ffmpeg.org), run as a separate program under its own license."),
@@ -488,36 +537,37 @@ impl MainView {
                 .label(label)
                 .checked(s.folders.contains(&f))
                 .disabled(locked)
-                .on_click(self.set(cx, move |s| {
+                .on_click(cx.listener(move |this, _: &bool, _, cx| {
+                    let s = &mut this.settings;
                     if let Some(i) = s.folders.iter().position(|x| *x == f) {
                         s.folders.remove(i);
                     } else {
                         s.folders.push(f.clone());
                     }
+                    this.save_settings();
+                    this.folders_changed(cx);
                 }))
         }).collect::<Vec<_>>();
 
         let quality = ButtonGroup::new("quality")
-            .outline()
             .small()
             .disabled(locked)
-            .children([("Smaller", Quality::Smaller), ("Balanced", Quality::Balanced), ("Better", Quality::Better)].map(
-                |(l, q)| Button::new(l).label(l).selected(s.quality == q),
+            .children([("Best", Quality::Better), ("Balanced", Quality::Balanced), ("Smaller", Quality::Smaller)].map(
+                |(l, q)| segment(l, s.quality == q),
             ))
             .on_click(cx.listener(|this, clicks: &Vec<usize>, _, cx| {
                 if let Some(&i) = clicks.first() {
-                    this.settings.quality = [Quality::Smaller, Quality::Balanced, Quality::Better][i];
+                    this.settings.quality = [Quality::Better, Quality::Balanced, Quality::Smaller][i];
                     this.save_settings();
                     cx.notify();
                 }
             }));
 
         let res = ButtonGroup::new("res")
-            .outline()
             .small()
             .disabled(locked)
             .children([("Original", MaxRes::Original), ("1080p", MaxRes::P1080), ("720p", MaxRes::P720)].map(
-                |(l, r)| Button::new(l).label(l).selected(s.max_res == r),
+                |(l, r)| segment(l, s.max_res == r),
             ))
             .on_click(cx.listener(|this, clicks: &Vec<usize>, _, cx| {
                 if let Some(&i) = clicks.first() {
@@ -541,7 +591,7 @@ impl MainView {
         v_flex()
             .id("settings")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .p_4()
             .gap_6()
             .child(
@@ -595,6 +645,35 @@ impl MainView {
             })))
             // Scroll containers drop bottom padding; this keeps the same gap at the end as at the top.
             .child(div().flex_none().h_1())
+    }
+
+    fn list_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme();
+        let n = self.rows.iter().filter(|r| r.selected).count();
+        let all = n == self.rows.len();
+        h_flex()
+            .flex_none()
+            .px_4()
+            .py_2()
+            .gap_3()
+            .bg(t.list_head)
+            .border_b_1()
+            .border_color(t.border)
+            .child(
+                Checkbox::new("select-all")
+                    .label(if all { "Deselect all" } else { "Select all" })
+                    .checked(n > 0)
+                    .indeterminate(n > 0 && !all)
+                    .disabled(self.running)
+                    .on_click(cx.listener(move |this, _: &bool, _, cx| {
+                        for r in &mut this.rows {
+                            r.selected = !all;
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1())
+            .child(div().text_xs().text_color(t.muted_foreground).child(format!("{} videos", self.rows.len())))
     }
 
     fn row(&self, i: usize, r: &Row, cx: &mut Context<Self>) -> impl IntoElement {
@@ -757,10 +836,18 @@ impl Render for MainView {
                                 .items_center()
                                 .justify_center()
                                 .text_color(t.muted_foreground)
-                                .child("Connect your phone and press Scan to find videos.")
+                                .child(if self.stale {
+                                    "Folders changed. Press Scan selected folders to list their videos."
+                                } else {
+                                    "Connect your phone and press Scan to find videos."
+                                })
                                 .into_any_element()
                         } else {
-                            div().id("rows").flex_1().min_h_0().overflow_y_scroll().children(rows).into_any_element()
+                            v_flex()
+                                .size_full()
+                                .child(self.list_header(cx))
+                                .child(div().id("rows").flex_1().min_h_0().overflow_y_scrollbar().children(rows))
+                                .into_any_element()
                         }),
                             )),
                     ),

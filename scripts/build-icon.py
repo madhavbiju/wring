@@ -11,6 +11,12 @@ m = a.max(2)
 alpha = np.clip((m - 16) / (200 - 16), 0, 1)
 safe = np.maximum(alpha, 1e-3)[..., None]
 rgb = np.clip((a - bg * (1 - alpha[..., None])) / safe, 0, 255)
+# Recolor the source's orange to the app accent. Pixels are orange/white blends, so shift
+# each by its orange share (saturation relative to pure orange) to keep anti-aliased edges.
+SRC_ORANGE = np.array([239, 109, 31], np.float32)
+ACCENT = np.array([0xF2, 0x6B, 0x3A], np.float32)  # keep in sync with apply_theme() in src/ui.rs
+share = np.clip((rgb.max(2) - rgb.min(2)) / (SRC_ORANGE.max() - SRC_ORANGE.min()), 0, 1)[..., None]
+rgb = np.clip(rgb + share * (ACCENT - SRC_ORANGE), 0, 255)
 logo = Image.fromarray(np.dstack([rgb, alpha * 255]).astype(np.uint8))
 logo.save(f"{OUT}/logo.png")
 # Light-theme variant: white film strip becomes near-black, the orange stays.
